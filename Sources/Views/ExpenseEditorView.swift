@@ -37,7 +37,7 @@ struct ExpenseEditorView: View {
                     categoryGrid
                     field("Amount") {
                         HStack(spacing: 2) {
-                            Text(Currencies.symbol(vehicle?.currencyCode ?? "USD")).foregroundStyle(Theme.ink2)
+                            Text(Currencies.symbol(editing?.currencyCode ?? vehicle?.currencyCode ?? "USD")).foregroundStyle(Theme.ink2)
                             TextField("0.00", text: $amountText).keyboardType(.decimalPad).monospacedDigit()
                         }
                     }
@@ -62,6 +62,7 @@ struct ExpenseEditorView: View {
             .background(Theme.paper)
             .navigationTitle(editing == nil ? "Log Expense" : "Edit Expense")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { Text(NumericInput.help).font(.caption2).foregroundStyle(Theme.ink3).padding(8).background(Theme.paper) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -174,25 +175,25 @@ struct ExpenseEditorView: View {
         }
     }
 
-    private var canSave: Bool { vehicle != nil && Double(amountText) != nil }
+    private var canSave: Bool { vehicle != nil && NumericInput.parseDouble(amountText).map { $0 >= 0 } == true && NumericInput.optionalIntValid(mileageText) }
 
     private func load() {
         guard let e = editing else { return }
-        category = e.category; amountText = String(format: "%.2f", e.amount); date = e.date
-        if let m = e.mileage { mileageText = "\(m)" }
+        category = e.category; amountText = NumericInput.text(e.amount); date = e.date
+        if let m = e.mileage { mileageText = NumericInput.text(m) }
         note = e.note; recurrence = e.recurrence
         photos = e.attachments.map(\.data)
     }
 
     private func save() {
-        guard let v = vehicle, let amount = Double(amountText) else { return }
+        guard canSave, let v = vehicle, let amount = NumericInput.parseDouble(amountText) else { return }
         let target: Expense
         if let e = editing {
             e.categoryRaw = category.rawValue; e.amount = amount; e.date = date
-            e.mileage = Int(mileageText); e.note = note; e.recurrenceRaw = recurrence.rawValue
+            e.mileage = NumericInput.parseInt(mileageText); e.note = note; e.recurrenceRaw = recurrence.rawValue
             target = e
         } else {
-            target = Expense(category: category, amount: amount, date: date, mileage: Int(mileageText),
+            target = Expense(category: category, amount: amount, date: date, mileage: NumericInput.parseInt(mileageText),
                              note: note, recurrence: recurrence, currencyCode: v.currencyCode)
             target.vehicle = v
             context.insert(target)

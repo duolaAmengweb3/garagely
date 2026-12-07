@@ -17,7 +17,7 @@ struct VehicleEditorView: View {
     @State private var unit = "mi"
     @State private var fuelUnit = "gal"
     @State private var powertrain: Powertrain = .gas
-    @State private var currencyCode = "USD"
+    @State private var currencyCode = Currencies.defaultCode()
     @State private var colorHex: UInt = 0xED5B22
     @State private var photoData: Data?
     @State private var pickerItem: PhotosPickerItem?
@@ -53,6 +53,7 @@ struct VehicleEditorView: View {
                                 Text(unit).foregroundStyle(Theme.ink3)
                             }
                         }
+                        if let mileageError { Text(mileageError).font(.caption).foregroundStyle(Theme.red) }
                         segmented("Distance", options: [("mi", "Miles"), ("km", "Kilometers")], selection: $unit)
                         if powertrain.usesLiquidFuel {
                             segmented("Fuel", options: [("gal", "Gallons"), ("L", "Liters")], selection: $fuelUnit)
@@ -60,7 +61,7 @@ struct VehicleEditorView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("CURRENCY").appFont(10, weight: .bold).tracking(0.5).foregroundStyle(Theme.ink3)
                             Menu {
-                                ForEach(Currencies.codes, id: \.self) { c in Button("\(c) · \(Currencies.symbol(c))") { currencyCode = c } }
+                                ForEach(Array(Set(Currencies.codes + [currencyCode])).sorted(), id: \.self) { c in Button("\(c) · \(Currencies.symbol(c))") { currencyCode = c } }
                             } label: {
                                 HStack {
                                     Text("\(currencyCode) · \(Currencies.symbol(currencyCode))").foregroundStyle(Theme.ink).appFont(17, weight: .medium)
@@ -86,6 +87,7 @@ struct VehicleEditorView: View {
             .background(Theme.paper)
             .navigationTitle(editing == nil ? "Add Vehicle" : "Edit Vehicle")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { Text(NumericInput.help).font(.caption2).foregroundStyle(Theme.ink3).padding(8).background(Theme.paper) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -175,20 +177,28 @@ struct VehicleEditorView: View {
 
     // MARK: logic
 
-    private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var mileageError: String? {
+        guard NumericInput.optionalIntValid(mileageText) else { return "Enter a valid, non-negative whole-number odometer." }
+        if editing == nil, MileageMath.standardSchedule(mileage: NumericInput.parseInt(mileageText) ?? 0, usesLiquidFuel: powertrain.usesLiquidFuel) == nil {
+            return MileageMath.overflowMessage
+        }
+        return nil
+    }
+    private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && NumericInput.optionalIntValid(yearText) && mileageError == nil }
 
     private func load() {
         guard let v = editing else { return }
         name = v.name; make = v.make; model = v.modelName
-        yearText = v.year > 0 ? "\(v.year)" : ""
-        mileageText = "\(v.currentMileage)"
+        yearText = v.year > 0 ? NumericInput.text(v.year) : ""
+        mileageText = NumericInput.text(v.currentMileage)
         unit = v.unit; fuelUnit = v.fuelUnit; colorHex = v.colorHex; photoData = v.photoData
         powertrain = v.powertrain; currencyCode = v.currencyCode
     }
 
     private func save() {
-        let year = Int(yearText) ?? 0
-        let mileage = Int(mileageText) ?? 0
+        guard canSave else { return }
+        let year = NumericInput.parseInt(yearText) ?? 0
+        let mileage = NumericInput.parseInt(mileageText) ?? 0
         if let v = editing {
             v.name = name; v.make = make; v.modelName = model; v.year = year
             v.currentMileage = mileage; v.unit = unit; v.fuelUnit = fuelUnit
@@ -219,14 +229,15 @@ struct VehicleEditorView: View {
     // New vehicles land in a populated garage with sensible default reminders.
     // EVs skip the oil change and get a brake-fluid item instead.
     private func seedStandardReminders(for v: Vehicle, mileage: Int) {
+        guard let schedule = MileageMath.standardSchedule(mileage: mileage, usesLiquidFuel: powertrain.usesLiquidFuel) else { return }
         if powertrain.usesLiquidFuel {
-            let oil = Reminder(kind: .oil, title: "Oil change", dueMileage: mileage + 5_000, intervalMiles: 5_000)
+            let oil = Reminder(kind: .oil, title: "Oil change", dueMileage: schedule.service, intervalMiles: 5_000)
             oil.vehicle = v; context.insert(oil)
         } else {
-            let bf = Reminder(kind: .service, title: "Brake fluid", dueMileage: mileage + 20_000, intervalMiles: 20_000)
+            let bf = Reminder(kind: .service, title: "Brake fluid", dueMileage: schedule.service, intervalMiles: 20_000)
             bf.vehicle = v; context.insert(bf)
         }
-        let tires = Reminder(kind: .tires, title: "Tire rotation", dueMileage: mileage + 6_000, intervalMiles: 6_000)
+        let tires = Reminder(kind: .tires, title: "Tire rotation", dueMileage: schedule.tires, intervalMiles: 6_000)
         tires.vehicle = v
         let reg = Reminder(kind: .inspection, title: "Registration / inspection",
                            dueDate: Calendar.current.date(byAdding: .month, value: 12, to: Date()), intervalMonths: 12)

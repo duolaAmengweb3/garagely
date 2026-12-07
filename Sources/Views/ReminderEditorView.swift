@@ -15,6 +15,7 @@ struct ReminderEditorView: View {
     @State private var title = ""
     @State private var mode = 0           // 0 = mileage, 1 = date
     @State private var dueMileageText = ""
+    @State private var prefillError: String?
     @State private var dueDate = Calendar.current.date(byAdding: .month, value: 6, to: Date()) ?? Date()
     @State private var intervalMilesText = ""
     @State private var intervalMonthsText = ""
@@ -47,6 +48,12 @@ struct ReminderEditorView: View {
             .background(Theme.paper)
             .navigationTitle(editing == nil ? "New Reminder" : "Edit Reminder")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                VStack {
+                    if let mileageError { Text(mileageError).foregroundStyle(Theme.red) }
+                    Text(NumericInput.help).foregroundStyle(Theme.ink3)
+                }.font(.caption2).padding(8).background(Theme.paper)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -98,7 +105,7 @@ struct ReminderEditorView: View {
         kind = t.kind; title = t.title
         if let miles = t.intervalMiles {
             mode = 0; intervalMilesText = "\(miles)"
-            if let v = vehicle { dueMileageText = "\(v.currentMileage + miles)" }
+            if let v = vehicle { prefillMileage(current: v.currentMileage, interval: miles) }
         } else if let months = t.intervalMonths {
             mode = 1; intervalMonthsText = "\(months)"
             dueDate = Calendar.current.date(byAdding: .month, value: months, to: Date()) ?? Date()
@@ -182,40 +189,54 @@ struct ReminderEditorView: View {
         }
     }
 
+    private func prefillMileage(current: Int, interval: Int) {
+        let due = MileageMath.adding(interval, to: current)
+        dueMileageText = due.map { NumericInput.text($0) } ?? ""
+        prefillError = due == nil ? MileageMath.overflowMessage : nil
+    }
+    private var mileageError: String? {
+        guard mode == 0 else { return nil }
+        if NumericInput.isBlank(dueMileageText) { return prefillError }
+        if let due = NumericInput.parseInt(dueMileageText), let interval = NumericInput.parseInt(intervalMilesText),
+           MileageMath.adding(interval, to: due) == nil { return MileageMath.overflowMessage }
+        return nil
+    }
     private var canSave: Bool {
         guard vehicle != nil, !title.isEmpty else { return false }
-        return mode == 1 || Int(dueMileageText) != nil
+        return mode == 1
+            ? NumericInput.optionalIntValid(intervalMonthsText, positive: true)
+            : (NumericInput.parseInt(dueMileageText).map { $0 >= 0 } == true && NumericInput.optionalIntValid(intervalMilesText, positive: true) && mileageError == nil)
     }
 
     private func load() {
         vehicle = editing?.vehicle ?? presetVehicle ?? vehicles.first
         guard let r = editing else {
-            if let v = vehicle { dueMileageText = "\(v.currentMileage + 5000)" }
+            if let v = vehicle { prefillMileage(current: v.currentMileage, interval: 5000) }
             title = kind.label
             return
         }
         kind = r.kind; title = r.title; notify = r.notify
-        if let dm = r.dueMileage { mode = 0; dueMileageText = "\(dm)" }
+        if let dm = r.dueMileage { mode = 0; dueMileageText = NumericInput.text(dm) }
         if let dd = r.dueDate { mode = 1; dueDate = dd }
-        if let im = r.intervalMiles { intervalMilesText = "\(im)" }
-        if let imo = r.intervalMonths { intervalMonthsText = "\(imo)" }
+        if let im = r.intervalMiles { intervalMilesText = NumericInput.text(im) }
+        if let imo = r.intervalMonths { intervalMonthsText = NumericInput.text(imo) }
     }
 
     private func save() {
-        guard let v = vehicle else { return }
+        guard canSave, let v = vehicle else { return }
         let target = editing ?? Reminder(kind: kind, title: title)
         target.kindRaw = kind.rawValue
         target.title = title
         target.notify = notify
         if mode == 0 {
-            target.dueMileage = Int(dueMileageText)
+            target.dueMileage = NumericInput.parseInt(dueMileageText)
             target.dueDate = nil
-            target.intervalMiles = Int(intervalMilesText)
+            target.intervalMiles = NumericInput.parseInt(intervalMilesText)
             target.intervalMonths = nil
         } else {
             target.dueDate = dueDate
             target.dueMileage = nil
-            target.intervalMonths = Int(intervalMonthsText)
+            target.intervalMonths = NumericInput.parseInt(intervalMonthsText)
             target.intervalMiles = nil
         }
         if editing == nil {

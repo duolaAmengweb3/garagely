@@ -10,6 +10,7 @@ struct TemplatesView: View {
     @State private var showAdd = false
     @State private var applying: ApplyTarget?
     @State private var toast: String?
+    @State private var applyError: String?
 
     private struct ApplyTarget: Identifiable { let id = UUID(); let kind: RecordKind; let title: String; let miles: Int?; let months: Int? }
 
@@ -41,11 +42,15 @@ struct TemplatesView: View {
         .screenBackground()
         .navigationTitle("Service Templates")
         .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { Text(NumericInput.help).font(.caption2).foregroundStyle(Theme.ink3).padding(8).background(Theme.paper) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showAdd = true } label: { Image(systemName: "plus").fontWeight(.bold) }.foregroundStyle(Theme.brand)
             }
         }
+        .alert("Could not add reminder", isPresented: Binding(get: { applyError != nil }, set: { if !$0 { applyError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(applyError ?? "") }
         .sheet(isPresented: $showAdd) { TemplateEditorView() }
         .confirmationDialog("Apply to which vehicle?", isPresented: Binding(get: { applying != nil }, set: { if !$0 { applying = nil } }), titleVisibility: .visible) {
             if let t = applying {
@@ -94,8 +99,15 @@ struct TemplatesView: View {
 
     private func apply(_ t: ApplyTarget, to v: Vehicle) {
         let rem = Reminder(kind: t.kind, title: t.title, intervalMonths: t.months, intervalMiles: t.miles)
-        if let miles = t.miles { rem.dueMileage = v.currentMileage + miles }
-        else if let months = t.months { rem.dueDate = Calendar.current.date(byAdding: .month, value: months, to: Date()) }
+        if let miles = t.miles {
+            guard let due = MileageMath.adding(miles, to: v.currentMileage) else { applyError = MileageMath.overflowMessage; return }
+            rem.dueMileage = due
+        } else if let months = t.months {
+            guard months > 0, let due = Calendar.current.date(byAdding: .month, value: months, to: Date()) else {
+                applyError = "This reminder interval cannot be scheduled. Enter a smaller value."; return
+            }
+            rem.dueDate = due
+        }
         rem.vehicle = v
         context.insert(rem)
         try? context.save()
@@ -158,11 +170,12 @@ struct TemplateEditorView: View {
             .background(Theme.paper)
             .navigationTitle("New Template")
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { Text(NumericInput.help).font(.caption2).foregroundStyle(Theme.ink3).padding(8).background(Theme.paper) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.fontWeight(.semibold)
-                        .foregroundStyle(title.isEmpty ? Theme.ink3 : Theme.brand).disabled(title.isEmpty)
+                        .foregroundStyle(canSave ? Theme.brand : Theme.ink3).disabled(!canSave)
                 }
             }
         }
@@ -178,8 +191,10 @@ struct TemplateEditorView: View {
         }
     }
 
+    private var canSave: Bool { !title.isEmpty && NumericInput.optionalIntValid(milesText, positive: true) && NumericInput.optionalIntValid(monthsText, positive: true) }
     private func save() {
-        let t = ServiceTemplate(kind: kind, title: title, intervalMiles: Int(milesText), intervalMonths: Int(monthsText))
+        guard canSave else { return }
+        let t = ServiceTemplate(kind: kind, title: title, intervalMiles: NumericInput.parseInt(milesText), intervalMonths: NumericInput.parseInt(monthsText))
         context.insert(t); try? context.save()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         dismiss()

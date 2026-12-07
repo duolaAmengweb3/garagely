@@ -427,11 +427,11 @@ struct EVReadingEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }.appFont(17, weight: .semibold)
-                        .foregroundStyle(Int(mileageText) != nil ? Theme.brand : Theme.ink3).disabled(Int(mileageText) == nil)
+                        .foregroundStyle(numericValid ? Theme.brand : Theme.ink3).disabled(!numericValid)
                 }
             }
             .onAppear {
-                if let r = editing { date = r.date; mileageText = "\(r.mileage)"; rangeText = r.estRangeMiles.map { "\($0)" } ?? ""; sohText = r.sohPercent.map { String(format: "%.0f", $0) } ?? "" }
+                if let r = editing { date = r.date; mileageText = NumericInput.text(r.mileage); rangeText = r.estRangeMiles.map { NumericInput.text($0) } ?? ""; sohText = r.sohPercent.map { NumericInput.text($0) } ?? "" }
                 else { mileageText = "\(vehicle.currentMileage)" }
             }
             .confirmationDialog("Delete this reading?", isPresented: $showDelete, titleVisibility: .visible) {
@@ -451,12 +451,16 @@ struct EVReadingEditorView: View {
         }
     }
 
+    private var numericValid: Bool {
+        NumericInput.parseInt(mileageText).map { $0 >= 0 } == true && NumericInput.optionalIntValid(rangeText) &&
+        (NumericInput.isBlank(sohText) || NumericInput.parseDouble(sohText).map { (0...100).contains($0) } == true)
+    }
     private func save() {
-        guard let mileage = Int(mileageText) else { return }
+        guard numericValid, let mileage = NumericInput.parseInt(mileageText) else { return }
         if let r = editing {
-            r.date = date; r.mileage = mileage; r.estRangeMiles = Int(rangeText); r.sohPercent = Double(sohText)
+            r.date = date; r.mileage = mileage; r.estRangeMiles = NumericInput.parseInt(rangeText); r.sohPercent = NumericInput.parseDouble(sohText)
         } else {
-            let r = EVReading(date: date, mileage: mileage, estRangeMiles: Int(rangeText), sohPercent: Double(sohText))
+            let r = EVReading(date: date, mileage: mileage, estRangeMiles: NumericInput.parseInt(rangeText), sohPercent: NumericInput.parseDouble(sohText))
             r.vehicle = vehicle; context.insert(r)
         }
         if mileage > vehicle.currentMileage { vehicle.currentMileage = mileage }

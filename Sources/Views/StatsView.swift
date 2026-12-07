@@ -5,14 +5,24 @@ import Charts
 struct StatsView: View {
     @Query private var vehicles: [Vehicle]
     @EnvironmentObject private var purchases: PurchaseManager
+    @State private var selectedCurrency: String?
     @State private var period = 1   // 0=6M, 1=1Y, 2=All
     @State private var showPaywall = false
     @State private var showExport = false
 
     private var liveVehicles: [Vehicle] { vehicles.filter { !$0.isArchived } }
-    private var allRecords: [ServiceRecord] { liveVehicles.flatMap(\.records) }
-    private var allFuel: [FuelEntry] { liveVehicles.flatMap(\.fuelEntries) }
-    private var allExpenses: [Expense] { liveVehicles.flatMap(\.expenses) }
+    private var stats: CurrencyStats { CurrencyStats(vehicles: liveVehicles, currency: currency, since: cutoff) }
+    private var allRecords: [ServiceRecord] { stats.records }
+    private var allFuel: [FuelEntry] { stats.fuel }
+    private var allExpenses: [Expense] { stats.expenses }
+
+    private var currencies: [String] {
+        Array(Set(liveVehicles.flatMap { [$0.currencyCode] + $0.records.map(\.currencyCode) + $0.fuelEntries.map(\.currencyCode) + $0.expenses.map(\.currencyCode) })).sorted()
+    }
+    private var currency: String {
+        if let selectedCurrency, currencies.contains(selectedCurrency) { return selectedCurrency }
+        return currencies.first ?? Currencies.defaultCode()
+    }
 
     private var cutoff: Date? {
         let cal = Calendar.current
@@ -25,11 +35,7 @@ struct StatsView: View {
 
     private func inWindow(_ d: Date) -> Bool { cutoff == nil || d >= cutoff! }
 
-    private var totalSpend: Double {
-        allRecords.filter { inWindow($0.date) }.reduce(0) { $0 + $1.cost }
-        + allFuel.filter { inWindow($0.date) }.reduce(0) { $0 + $1.cost }
-        + allExpenses.filter { inWindow($0.date) }.reduce(0) { $0 + $1.amount }
-    }
+    private var totalSpend: Double { stats.total }
 
     struct Cat: Identifiable { let id = UUID(); let label: String; let total: Double; let tint: Color; let symbol: String }
 
@@ -64,10 +70,16 @@ struct StatsView: View {
                         Text("6M").tag(0); Text("1Y").tag(1); Text("All").tag(2)
                     }.pickerStyle(.segmented)
 
+                    if currencies.count > 1 {
+                        Picker("Currency", selection: Binding(get: { currency }, set: { selectedCurrency = $0 })) {
+                            ForEach(currencies, id: \.self) { Text($0).tag($0) }
+                        }
+                        Text("Currencies are shown separately; no exchange conversion is applied.").font(.caption).foregroundStyle(Theme.ink3)
+                    }
                     // Hero
                     VStack(alignment: .leading, spacing: 6) {
                         Text("TOTAL COST OF OWNERSHIP").appFont(11, weight: .bold).tracking(0.5).foregroundStyle(Theme.ink3)
-                        Text(totalSpend.currency)
+                        Text(totalSpend.currency(code: currency))
                             .appFont(44, weight: .bold, design: .rounded).monospacedDigit()
                             .foregroundStyle(Theme.ink)
                         Text("fuel · charging · service · expenses").appFont(13, weight: .medium).foregroundStyle(Theme.ink2)
@@ -78,7 +90,7 @@ struct StatsView: View {
                     // Trend
                     if !monthly.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "Monthly spend")
+                            SectionHeader(title: "Monthly spend · \(currency)")
                             Chart(monthly, id: \.month) { m in
                                 BarMark(x: .value("Month", m.month, unit: .month), y: .value("Spend", m.total))
                                     .foregroundStyle(Theme.brand.gradient)
@@ -101,7 +113,7 @@ struct StatsView: View {
                                         Image(systemName: item.symbol).appFont(13, weight: .bold).foregroundStyle(item.tint).frame(width: 24)
                                         Text(item.label).appFont(14, weight: .semibold).foregroundStyle(Theme.ink)
                                         Spacer()
-                                        Text(item.total.currency).appFont(14, weight: .semibold).monospacedDigit().foregroundStyle(Theme.ink)
+                                        Text(item.total.currency(code: currency)).appFont(14, weight: .semibold).monospacedDigit().foregroundStyle(Theme.ink)
                                     }
                                     GeometryReader { geo in
                                         ZStack(alignment: .leading) {
@@ -153,7 +165,7 @@ struct StatsView: View {
 
     private var proAnalytics: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "Cost per \(liveVehicles.first?.unit ?? "mi")")
+            SectionHeader(title: "Cost per distance · \(currency)")
             ForEach(liveVehicles) { v in
                 HStack(spacing: 12) {
                     Image(systemName: "car.fill").foregroundStyle(v.accent).frame(width: 24)
@@ -175,9 +187,7 @@ struct StatsView: View {
     }
 
     private func costPerDistance(_ v: Vehicle) -> String {
-        let mileages = (v.records.map(\.mileage) + v.fuelEntries.map(\.mileage)).filter { $0 > 0 }
-        guard let lo = mileages.min(), let hi = mileages.max(), hi > lo else { return "—" }
-        let perMile = v.totalSpend / Double(hi - lo)
-        return String(format: "$%.2f/%@", perMile, v.unit)
+        guard let cost = CurrencyStats(vehicles: [v], currency: currency, since: cutoff).costPerDistance else { return "—" }
+        return "\(cost.currency(code: currency))/\(v.unit)"
     }
 }

@@ -33,10 +33,13 @@ extension Vehicle {
 
     /// Predicted calendar date the odometer will reach `target`, anchored at today's odometer.
     func predictedDate(forMileage target: Int) -> Date? {
-        let remaining = target - currentMileage
+        let difference = target.subtractingReportingOverflow(currentMileage)
+        guard !difference.overflow else { return nil }
+        let remaining = difference.partialValue
         if remaining <= 0 { return Date() }
         let days = Double(remaining) / max(milesPerDay, 1)
-        return Calendar.current.date(byAdding: .day, value: Int(days.rounded()), to: Date())
+        guard days.isFinite, let wholeDays = Int(exactly: days.rounded()) else { return nil }
+        return Calendar.current.date(byAdding: .day, value: wholeDays, to: Date())
     }
 }
 
@@ -85,12 +88,23 @@ extension Reminder {
     }
 
     /// Roll the schedule forward from the point the work was actually done.
-    func complete(loggedMileage: Int, loggedDate: Date) {
+    func canComplete(loggedMileage: Int, loggedDate: Date) -> Bool {
+        if let intervalMiles, MileageMath.adding(intervalMiles, to: loggedMileage) == nil { return false }
+        if let intervalMonths {
+            return intervalMonths > 0 && Calendar.current.date(byAdding: .month, value: intervalMonths, to: loggedDate) != nil
+        }
+        return true
+    }
+
+    @discardableResult
+    func complete(loggedMileage: Int, loggedDate: Date) -> Bool {
+        guard canComplete(loggedMileage: loggedMileage, loggedDate: loggedDate) else { return false }
         anchorMileage = loggedMileage
         anchorDate = loggedDate
-        if let im = intervalMiles { dueMileage = loggedMileage + im }
+        if let im = intervalMiles { dueMileage = MileageMath.adding(im, to: loggedMileage) }
         if let imo = intervalMonths { dueDate = Calendar.current.date(byAdding: .month, value: imo, to: loggedDate) }
         snoozedUntil = nil
+        return true
     }
 
     /// Does logging `kind` at `mileage` plausibly satisfy this reminder?

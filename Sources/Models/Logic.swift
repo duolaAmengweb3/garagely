@@ -66,7 +66,11 @@ extension Vehicle {
         guard fills.count >= 2 else { return nil }
         var miles = 0, units = 0.0
         for i in 1..<fills.count {
-            miles += fills[i].mileage - fills[i - 1].mileage
+            let distance = fills[i].mileage.subtractingReportingOverflow(fills[i - 1].mileage)
+            guard !distance.overflow else { return nil }
+            let accumulated = miles.addingReportingOverflow(distance.partialValue)
+            guard !accumulated.overflow else { return nil }
+            miles = accumulated.partialValue
             units += fills[i].volume
         }
         guard units > 0 else { return nil }
@@ -106,7 +110,11 @@ extension Double {
 
 // Common currencies for the picker.
 enum Currencies {
-    static let codes = ["USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "BRL", "INR", "MXN", "CHF", "SEK"]
+    static let codes = ["USD", "EUR", "GBP", "JPY", "CNY", "CAD", "AUD", "BRL", "INR", "MXN", "CHF", "SEK", "AED"]
+    static func defaultCode(locale: Locale = .current) -> String {
+        let code = locale.currency?.identifier ?? "USD"
+        return codes.contains(code) ? code : "USD"
+    }
     static func symbol(_ code: String) -> String {
         let f = NumberFormatter(); f.numberStyle = .currency; f.currencyCode = code
         return f.currencySymbol ?? code
