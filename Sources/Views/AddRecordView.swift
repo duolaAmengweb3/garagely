@@ -36,6 +36,7 @@ struct AddRecordView: View {
     @State private var showDelete = false
     // completion loop
     @State private var showCompletion = false
+    @State private var showCompletionFailure = false
     @State private var completionMatches: [Reminder] = []
     @State private var savedMileage = 0
     @State private var savedDate = Date()
@@ -62,6 +63,7 @@ struct AddRecordView: View {
                     if vehicles.count > 1 && !isEditing { vehiclePicker }
                     if mode == 0 { serviceForm } else { fuelForm }
                     commonFields
+                    if reminderOverflows { Text(MileageMath.overflowMessage).font(.caption).foregroundStyle(Theme.red) }
                     photoField
                     if mode == 0 && !isEditing { contextualReminder }
                     if isEditing {
@@ -78,6 +80,7 @@ struct AddRecordView: View {
             .background(Theme.paper)
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) { Text(NumericInput.help).font(.caption2).foregroundStyle(Theme.ink3).padding(8).background(Theme.paper) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.foregroundStyle(Theme.ink2) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -101,6 +104,9 @@ struct AddRecordView: View {
             .confirmationDialog("Delete this record?", isPresented: $showDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { delete() }
             }
+            .alert("Record saved; reminder not advanced", isPresented: $showCompletionFailure) {
+                Button("OK") { finalize() }
+            } message: { Text("The reminder interval cannot be added to this odometer. Edit the reminder to use a smaller interval. Your saved record is unchanged.") }
             .alert("Reminder complete?", isPresented: $showCompletion) {
                 Button("Schedule next") { completeMatches() }
                 Button("Not now", role: .cancel) { finalize() }
@@ -134,7 +140,7 @@ struct AddRecordView: View {
 
     private var vehiclePicker: some View {
         Menu {
-            ForEach(vehicles) { v in Button(v.name) { vehicle = v; mileageText = "\(v.currentMileage)"; configureEnergy() } }
+            ForEach(vehicles) { v in Button(v.name) { vehicle = v; mileageText = NumericInput.text(v.currentMileage); configureEnergy() } }
         } label: {
             HStack {
                 Image(systemName: "car.fill").foregroundStyle(vehicle?.accent ?? Theme.ink2)
@@ -223,7 +229,7 @@ struct AddRecordView: View {
             }
             field("Cost") {
                 HStack(spacing: 2) {
-                    Text(Currencies.symbol(vehicle?.currencyCode ?? "USD")).foregroundStyle(Theme.ink2)
+                    Text(Currencies.symbol(editingService?.currencyCode ?? editingFuel?.currencyCode ?? vehicle?.currencyCode ?? "USD")).foregroundStyle(Theme.ink2)
                     TextField("0.00", text: $costText).keyboardType(.decimalPad).monospacedDigit()
                 }
             }
@@ -295,10 +301,22 @@ struct AddRecordView: View {
 
     // MARK: logic
 
+    private var reminderOverflows: Bool {
+        guard mode == 0, alsoRemind, let mileage = NumericInput.parseInt(mileageText), let interval = NumericInput.parseInt(remindIntervalText) else { return false }
+        return MileageMath.adding(interval, to: mileage) == nil
+    }
     private var canSave: Bool {
-        guard vehicle != nil, Int(mileageText) != nil else { return false }
-        if mode == 1 { return Double(volumeText) != nil }
-        return !titleText.isEmpty
+        guard vehicle != nil, NumericInput.parseInt(mileageText) != nil else { return false }
+        guard NumericInput.parseInt(mileageText).map({ $0 >= 0 }) == true,
+              NumericInput.optionalDoubleValid(costText) else { return false }
+        if mode == 1 {
+            return NumericInput.parseDouble(volumeText).map({ $0 > 0 }) == true && NumericInput.optionalDoubleValid(pricePerText)
+        }
+        if alsoRemind {
+            guard let interval = NumericInput.parseInt(remindIntervalText), interval > 0,
+                  let mileage = NumericInput.parseInt(mileageText), MileageMath.adding(interval, to: mileage) != nil else { return false }
+        }
+        return !titleText.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private var economyUnitForEntry: String {
@@ -306,7 +324,7 @@ struct AddRecordView: View {
     }
 
     private var livePreviewEconomy: Double? {
-        guard let v = vehicle, let m = Int(mileageText), let vol = Double(volumeText), vol > 0,
+        guard let v = vehicle, let m = NumericInput.parseInt(mileageText), let vol = NumericInput.parseDouble(volumeText), vol > 0,
               let last = v.fuelEntries.filter({ $0.isFull && $0.isElectric == isElectric && $0.id != editingFuel?.id }).map(\.mileage).max(),
               m > last else { return nil }
         return Double(m - last) / vol
@@ -321,25 +339,26 @@ struct AddRecordView: View {
 
     private func load() {
         if let r = editingService {
-            kind = r.kind; titleText = r.title; date = r.date; mileageText = "\(r.mileage)"
-            costText = r.cost == 0 ? "" : String(format: "%.2f", r.cost); notes = r.notes
+            kind = r.kind; titleText = r.title; date = r.date; mileageText = NumericInput.text(r.mileage)
+            costText = r.cost == 0 ? "" : NumericInput.text(r.cost); notes = r.notes
             photos = r.attachments.filter { !$0.isDocument }.map(\.data)
         } else if let f = editingFuel {
-            date = f.date; mileageText = "\(f.mileage)"; costText = String(format: "%.2f", f.cost)
-            volumeText = String(format: "%.1f", f.volume); isFull = f.isFull; notes = f.notes
+            date = f.date; mileageText = NumericInput.text(f.mileage); costText = NumericInput.text(f.cost)
+            volumeText = NumericInput.text(f.volume); isFull = f.isFull; notes = f.notes
             energy = f.energyKind
             if let loc = f.chargeLocationRaw { chargeLocation = ChargeLocation(rawValue: loc) ?? .home }
             photos = f.attachments.filter { !$0.isDocument }.map(\.data)
         } else {
-            if let v = vehicle { mileageText = "\(v.currentMileage)" }
+            if let v = vehicle { mileageText = NumericInput.text(v.currentMileage) }
             titleText = kind.label
             configureEnergy()
         }
     }
 
     private func recomputeFuelCost() {
-        if let vol = Double(volumeText), let price = Double(pricePerText) {
-            costText = String(format: "%.2f", vol * price)
+        if let vol = NumericInput.parseDouble(volumeText), let price = NumericInput.parseDouble(pricePerText) {
+            let cost = vol * price
+            if cost.isFinite { costText = NumericInput.text(cost) }
         }
     }
 
@@ -353,8 +372,8 @@ struct AddRecordView: View {
     }
 
     private func save() {
-        guard let v = vehicle, let mileage = Int(mileageText) else { return }
-        let cost = Double(costText) ?? 0
+        guard canSave, let v = vehicle, let mileage = NumericInput.parseInt(mileageText) else { return }
+        let cost = NumericInput.parseDouble(costText) ?? 0
 
         if mode == 0 {
             let rec: ServiceRecord
@@ -365,8 +384,8 @@ struct AddRecordView: View {
                 rec = ServiceRecord(kind: kind, title: titleText, date: date, mileage: mileage, cost: cost, notes: notes)
                 rec.vehicle = v; rec.currencyCode = v.currencyCode
                 context.insert(rec)
-                if alsoRemind, let interval = Int(remindIntervalText), interval > 0 {
-                    let rem = Reminder(kind: kind, title: titleText, dueMileage: mileage + interval, intervalMiles: interval)
+                if alsoRemind, let interval = NumericInput.parseInt(remindIntervalText), let due = MileageMath.adding(interval, to: mileage) {
+                    let rem = Reminder(kind: kind, title: titleText, dueMileage: due, intervalMiles: interval)
                     rem.vehicle = v; context.insert(rem)
                 }
             }
@@ -374,12 +393,12 @@ struct AddRecordView: View {
         } else {
             let entry: FuelEntry
             if let f = editingFuel {
-                f.date = date; f.mileage = mileage; f.volume = Double(volumeText) ?? 0
+                f.date = date; f.mileage = mileage; f.volume = NumericInput.parseDouble(volumeText) ?? 0
                 f.cost = cost; f.isFull = isFull; f.notes = notes
                 f.energyKindRaw = energy.rawValue; f.chargeLocationRaw = isElectric ? chargeLocation.rawValue : nil
                 entry = f
             } else {
-                entry = FuelEntry(date: date, mileage: mileage, volume: Double(volumeText) ?? 0, cost: cost, isFull: isFull, notes: notes,
+                entry = FuelEntry(date: date, mileage: mileage, volume: NumericInput.parseDouble(volumeText) ?? 0, cost: cost, isFull: isFull, notes: notes,
                                   energyKind: energy, chargeLocation: isElectric ? chargeLocation : nil)
                 entry.vehicle = v; entry.currencyCode = v.currencyCode
                 context.insert(entry)
@@ -402,6 +421,10 @@ struct AddRecordView: View {
     }
 
     private func completeMatches() {
+        guard completionMatches.allSatisfy({ $0.canComplete(loggedMileage: savedMileage, loggedDate: savedDate) }) else {
+            showCompletionFailure = true
+            return
+        }
         for r in completionMatches { r.complete(loggedMileage: savedMileage, loggedDate: savedDate) }
         try? context.save()
         finalize()

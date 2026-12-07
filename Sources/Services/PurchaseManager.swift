@@ -22,7 +22,7 @@ final class PurchaseManager: ObservableObject {
 
     deinit { updates?.cancel() }
 
-    var priceText: String { product?.displayPrice ?? "$5.99" }
+    var priceText: String { product?.displayPrice ?? "$9.99" }
 
     func loadProduct() async {
         do {

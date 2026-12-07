@@ -194,18 +194,7 @@ struct FuelSection: View {
     private var fills: [FuelEntry] { vehicle.fuelEntries.sorted { $0.date > $1.date } }
 
     // Single-tank stats (best / worst / avg) for liquid fills.
-    private var tankStats: (best: Double, worst: Double, avgDist: Double)? {
-        let gas = vehicle.fuelEntries.filter { $0.isFull && !$0.isElectric }.sorted { $0.mileage < $1.mileage }
-        guard gas.count >= 2 else { return nil }
-        var economies: [Double] = [], dists: [Int] = []
-        for i in 1..<gas.count {
-            let d = gas[i].mileage - gas[i-1].mileage
-            if gas[i].volume > 0 { economies.append(Double(d) / gas[i].volume) }
-            dists.append(d)
-        }
-        guard let best = economies.max(), let worst = economies.min(), !dists.isEmpty else { return nil }
-        return (best, worst, Double(dists.reduce(0,+)) / Double(dists.count))
-    }
+    private var tankStats: FuelTankStats? { FuelTankStats.calculate(vehicle.fuelEntries) }
 
     var body: some View {
         if fills.isEmpty {
@@ -218,7 +207,7 @@ struct FuelSection: View {
                     HStack(spacing: 12) {
                         StatTile(label: "Best", value: String(format: "%.1f", s.best), caption: vehicle.economyUnit, tint: Theme.green, symbol: "arrow.up")
                         StatTile(label: "Worst", value: String(format: "%.1f", s.worst), caption: vehicle.economyUnit, tint: Theme.amber, symbol: "arrow.down")
-                        StatTile(label: "Per tank", value: "\(Int(s.avgDist).milesGrouped)", caption: vehicle.unit, symbol: "gauge.with.dots.needle.50percent")
+                        StatTile(label: "Per tank", value: s.averageDistanceText(), caption: vehicle.unit, symbol: "gauge.with.dots.needle.50percent")
                     }
                 }
                 if vehicle.averageEconomy != nil || vehicle.electricEconomy != nil {
@@ -256,9 +245,10 @@ struct FuelSection: View {
                 Text("\(e.mileage.milesGrouped) \(vehicle.unit) · \(e.date.monthDay)\(e.isFull ? "" : " · partial")\(e.isElectric && e.chargeLocationRaw != nil ? " · \(ChargeLocation(rawValue: e.chargeLocationRaw!)?.label ?? "")" : "")").appFont(13, weight: .medium).foregroundStyle(Theme.ink2).monospacedDigit()
             }
             Spacer()
-            Text(e.cost.currency(code: vehicle.currencyCode)).appFont(15, weight: .semibold).foregroundStyle(Theme.ink).monospacedDigit()
+            Text(e.cost.currency(code: e.currencyCode)).appFont(15, weight: .semibold).foregroundStyle(Theme.ink).monospacedDigit()
         }
         .padding(14)
+        .contentShape(Rectangle())
     }
 }
 
